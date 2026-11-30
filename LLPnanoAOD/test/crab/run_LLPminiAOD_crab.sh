@@ -16,7 +16,8 @@ configWorkspace=$CMSSW_BASE/src/LLPNanoAOD/LLPnanoAOD/test
 
 runFile=LLPminiAOD_cfg.py
 
-source /cvmfs/cms.cern.ch/common/crab-setup.sh
+# source /cvmfs/cms.cern.ch/common/crab-setup.sh
+source /cvmfs/cms.cern.ch/common/crab-setup.sh prod || exit 1
 
 nCores=8
 maxMemory=$((1000 * $nCores))
@@ -30,7 +31,9 @@ whitelist="['T2_DE_*', 'T2_CH_*', 'T2_IT_*', 'T1_IT_*']"
 
 # Year options for MC: 2016, 2016PreVFP, 2017, 2018, 2022PreEE, 2022PostEE, 2023PreBPix, 2023PostBPix
 # Year options for data: 2016HIPM, 2016 (no HIPM), 2017, 2018, 2022ReReco, 2022Prompt, 2023
-year=2017
+year=2016PreVFP
+
+# -o /store/user/anprzyby/ttalps \
 
 python $crabWorkspace/crab.py \
 -p $configWorkspace/$runFile \
