@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import print_function
 
+import ast
 import argparse
 import subprocess
 import os
@@ -63,6 +64,7 @@ def runCrabCommand(command, *args, **kwargs):
 def parseDatasetName(dataset):
     procname, ver, tier = dataset[1:].split('/')
     ext = ''
+    # standard input
     isMC = tier.endswith('SIM')
     if isMC:
         ver_pieces = ver.split('_')
@@ -82,7 +84,75 @@ def parseDatasetName(dataset):
     else:
         vername = ver
         ext = '_' + ver
-    return procname, vername, ext, isMC
+    # LLPminiAOD input
+    if "LLPminiAOD" in ver:
+        pattern1 = re.compile(r'^[^-]+-LLPminiAODv(\d+)_([^_]+)-([^_]+)_([^_]+)-([^_]+)-[a-f0-9]+$')
+        pattern2 = re.compile(r'^[^-]+-LLPminiAODv(\d+)_([^_]+)-([^_]+)_([^_]+)-[a-f0-9]+$')
+        pattern3 = re.compile(r'^[^-]+-LLPminiAODv(\d+)_([^_]+)-([^_]+)_([^_]+)_([^_]+)-([^_]+)-[a-f0-9]+$')
+        pattern4 = re.compile(r'^([^-]+)-([^-]+)_([^_]+)_LLPminiAOD-([a-f0-9]{32})$')
+        pattern5 = re.compile(r'^[^-]+-LLPminiAODv(\d+)_([^_]+)-([^_]+)_([^_]+)_([^_]+)-([^_]+)_([^_]+)-([^_]+)_([^_]+-[a-f0-9]{32})-([a-f0-9]{32})$')
+        pattern6 = re.compile(r'^[^-]+-LLPminiAODv(\d+)_([^_]+)-([^_]+)_([^_]+)_([^_]+)_([^_]+)-([^_]+)-([a-f0-9]{32})$')
+        pattern7 = re.compile(r'^[^-]+-LLPminiAODv(\d+)-([^_]+)_([^_]+)-([^_]+)_([^_]+)-([^_]+)-[a-f0-9]+$')
+        match1 = pattern1.match(ver)
+        match2 = pattern2.match(ver)
+        match3 = pattern3.match(ver)
+        match4 = pattern4.match(ver)
+        match5 = pattern5.match(ver)
+        match6 = pattern6.match(ver)
+        match7 = pattern7.match(ver)
+        
+        if match1:
+            version = match1.group(1)
+            run_information = match1.group(2)
+            tag_version = match1.group(3)
+            version1 = match1.group(4)
+            version2 = match1.group(5)
+            
+            vername = '{}-{}_{}-{}'.format(run_information, tag_version, version1, version2)
+            ext = '_{}-{}_{}-{}'.format(run_information, tag_version, version1, version2)
+        elif match2:
+            version = match2.group(1)
+            run_information = match2.group(2)
+            tag_version = match2.group(3)
+            version1 = match2.group(4)
+            
+            vername = '{}-{}_{}'.format(run_information, tag_version, version1)
+            ext = '_{}-{}_{}'.format(run_information, tag_version, version1)
+        elif match3:
+            version = match3.group(1)
+            run_information = match3.group(2)
+            gendate = match3.group(3)
+            tag_version = match3.group(4)
+            type_ = match3.group(5)
+            version1 = match3.group(6)
+            
+            vername = '{}-{}_{}_{}-{}'.format(run_information, gendate, tag_version, type_, version1)
+            ext = '_{}-{}_{}_{}-{}'.format(run_information, gendate, tag_version, type_, version1)
+        elif match4:
+            # outdated naming convensions used for 2018
+            dataset = match4.group(3)
+            year = 'Run2018'
+            vername = '{}_{}'.format(dataset, year)
+            ext = '_{}_{}'.format(dataset, year)
+        elif match5:
+            vername = '{}-{}_{}-{}'.format(match5.group(5), match5.group(6), match5.group(7), match5.group(8))
+            ext = '_{}-{}_{}-{}'.format(match5.group(5), match5.group(6), match5.group(7), match5.group(8))
+        elif match6:
+            vername = '{}-{}_{}_{}-{}_{}'.format(match6.group(2), match6.group(3), match6.group(4), match6.group(5), match6.group(6), match6.group(7))
+            ext = '_{}-{}_{}_{}-{}_{}'.format(match6.group(2), match6.group(3), match6.group(4), match6.group(5), match6.group(6), match6.group(7))
+        elif match7:
+            version = match7.group(1)
+            run_information = match7.group(3)
+            tag_version = match7.group(4)
+            version1 = match7.group(5)
+            version2 = match7.group(6)
+            
+            vername = '{}-{}_{}-{}'.format(run_information, tag_version, version1, version2)
+            ext = '_{}-{}_{}-{}'.format(run_information, tag_version, version1, version2)
+        else:
+            vername = "LLPminiAOD"
+            ext = '_LLPminiAOD'
+    return procname, vername, ext
 
 
 def getDatasetSiteInfo(dataset, retry=2):
@@ -156,11 +226,55 @@ def writeConfig(config, work_area):
     return cfgpath
 
 
+# ---- folder input support (added by patch_crab_folder_input.py) ----
+import os as _os
+PNFS_PREFIX = _os.environ.get('CRAB_PNFS_PREFIX', '/pnfs/desy.de/cms/tier2')
+FOLDER_INPUT_WHITELIST = ['T2_DE_DESY']
+
+
+def isFolderInput(dataset):
+    return '/store/' in dataset
+
+
+def listFolderInput(folders):
+    """LFNs of all .root files below the given comma-separated output folder(s),
+    plus primary dataset name and version name taken from the folder path
+    .../<primary>/<outputDatasetTag>/<timestamp>."""
+    lfns, primary, vername = [], None, None
+    for folder in folders.split(','):
+        lfn_dir = folder[folder.index('/store/'):].rstrip('/')
+        local = PNFS_PREFIX + lfn_dir
+        if not _os.path.isdir(local):
+            raise RuntimeError('Input folder %s not found (is /pnfs visible here?)' % local)
+        for root, dirs, files in _os.walk(local):
+            dirs[:] = [d for d in dirs if d != 'log']
+            for f in files:
+                if f.endswith('.root'):
+                    lfns.append(_os.path.join(root, f)[len(PNFS_PREFIX):])
+        parts = lfn_dir.split('/')
+        primary = primary or parts[-3]
+        tag = parts[-2]
+        vername = vername or (tag.split('_', 1)[1] if '_' in tag else tag)
+    return sorted(lfns), primary, vername
+# ---- end folder input support ----
+
+
 def createConfig(args, dataset, datasetname):
     from CRABClient.UserUtilities import config
     config = config()
 
-    procname, vername, ext, isMC = parseDatasetName(dataset)
+    folder_input = isFolderInput(dataset)
+    if folder_input:
+        input_files, procname, vername = listFolderInput(dataset)
+        print('  --- folder input: %d files, primary dataset %s' % (len(input_files), procname))
+        if not input_files:
+            print('  --- no .root files found in %s' % dataset)
+            return None, None
+    else:
+        procname, vername, ext = parseDatasetName(dataset)
+    
+    isMC = 'SIM' in dataset or args.runOnData == False
+    runOnData = not isMC
 
     config.General.requestName = datasetname+"_"+args.tag
     config.General.workArea = args.work_area
@@ -174,22 +288,25 @@ def createConfig(args, dataset, datasetname):
     config.JobType.numCores = args.num_cores
     config.JobType.maxMemoryMB = args.max_memory
     config.JobType.maxJobRuntimeMin = args.max_runtime_min
-    runOnData = not isMC
 
-    configParams = ['nEvents=%s' % args.nEvents, 'runOnData=%s' % runOnData, 'nThreads=%s' % args.num_cores]
+    configParams = ['nEvents=%s' % args.nEvents, 'runOnData=%s' % runOnData, 'nThreads=%s' % args.num_cores, 'year=%s' % args.year]
     if 'LLPnanoAOD' in args.tag:
         configParams.extend(['includeDSAMuon=%s' % args.includeDSAMuon, 'includeBS=%s' % args.includeBS, 'includeGenPart=%s' % args.includeGenPart, 'includeDGLMuon=%s' % args.includeDGLMuon])   
 
     config.JobType.pyCfgParams = configParams
 
-    config.Data.inputDBS = args.input_DBS
-    config.Data.inputDataset = dataset
+    if folder_input:
+        config.Data.userInputFiles = input_files
+        config.Data.outputPrimaryDataset = procname
+    else:
+        config.Data.inputDBS = args.input_DBS
+        config.Data.inputDataset = dataset
     config.Data.splitting = args.splitting
     config.Data.unitsPerJob = args.units_per_job
     if args.max_units > 0:
         config.Data.totalUnits = args.max_units
     if args.splitting == 'FileBased':
-        totalFiles = getTotalNumberOfFiles(args, dataset)
+        totalFiles = len(input_files) if folder_input else getTotalNumberOfFiles(args, dataset)
         if args.units_per_job == 0:
             nFiles = getSmallestNFiles(totalFiles)
             config.Data.unitsPerJob = nFiles
@@ -199,9 +316,15 @@ def createConfig(args, dataset, datasetname):
             print("Change splitting method or units per job argument -n to a higher value or to 0 to automatically set number of files per job.")
             return None, None
     config.Data.publication = args.publication
+    print("  --- PLEASE DOUBLE CHECK: ")
+    print("  --- output dataset tag: ", args.tag + '_' + vername)
     config.Data.outputDatasetTag = args.tag + '_' + vername
-    config.Data.allowNonValidInputDataset = True
+    config.Data.allowNonValidInputDataset = False
     config.Data.outLFNDirBase = args.outputdir
+    if args.ignore_locality:
+        config.Data.ignoreLocality = True 
+    if args.partial_dataset:
+        config.Data.partialDataset=True
 
     if args.test:
         config.Data.unitsPerJob = 1
@@ -210,8 +333,9 @@ def createConfig(args, dataset, datasetname):
         config.Data.publication = False
         config.General.workArea = args.work_area + '_test'
 
-    # if not isMC and args.json:
-    #     config.Data.lumiMask = args.json
+    if not isMC and args.json != "":
+        print("  --- setting lumi mask: ", args.json)
+        config.Data.lumiMask = args.json
 
     config.Site.storageSite = args.site
 
@@ -219,17 +343,30 @@ def createConfig(args, dataset, datasetname):
     if 'siteblacklist' in options:
         config.Site.blacklist = options['siteblacklist'].split(',')
 
+    if args.whitelist !="":
+        whitelist = ast.literal_eval(args.whitelist)
+        print("  --- setting site whitelist: ", whitelist)
+        config.Site.whitelist = whitelist
+
+    if args.noOverflow:
+        config.Debug.extraJDL = ['+CMS_ALLOW_OVERFLOW=False']
+
     if args.fnal:
         config.Data.ignoreLocality = True
         config.Site.whitelist = ['T3_US_FNALLPC']
         config.Site.ignoreGlobalBlacklist = True
 
-    if args.allow_remote:
+    if args.allow_remote and not folder_input:
         on_fnal_disk, t2_sites = getDatasetSiteInfo(dataset)
         if on_fnal_disk and len(t2_sites) < 3:
             config.General.requestName = config.General.requestName
             config.Data.ignoreLocality = True
             config.Site.whitelist = ['T2_US_*'] + t2_sites
+
+    if folder_input:
+        config.Data.ignoreLocality = False
+        config.Site.whitelist = FOLDER_INPUT_WHITELIST
+        print('  --- folder input: site whitelist set to', FOLDER_INPUT_WHITELIST)
 
     # write config file
     work_area=args.work_area+'_test' if args.test else args.work_area
@@ -520,7 +657,7 @@ def main():
                         help='Output dataset tag. Default: %(default)s'
                         )
     parser.add_argument('-j', '--json',
-                        default='https://cms-service-dqm.web.cern.ch/cms-service-dqm/CAF/certification/Collisions16/13TeV/ReReco/Final/Cert_271036-284044_13TeV_23Sep2016ReReco_Collisions16_JSON.txt',
+                        default='',
                         help='JSON file for lumi mask. Default: %(default)s'
                         )
     parser.add_argument('--site',
@@ -639,6 +776,30 @@ def main():
                         action='store_true', default=False,
                         help='Test submission: only 1 job with 10 events will be submitted per input dataset. Default: %(default)s'
                         )
+    parser.add_argument('--runOnData',
+                        action='store_true', default=False,
+                        help='Bool for running on data. Default: %(default)s'
+                        )
+    parser.add_argument('--ignore_locality',
+                        action='store_true', default=False,
+                        help='Bool to include config setting config.Data.ignoreLocality = True. Default: %(default)s'
+                        )
+    parser.add_argument('--year',
+                        default="2018", 
+                        help='Year. Default: %(default)'
+                        )
+    parser.add_argument('--whitelist',
+                        default="",
+                        help='Site whitelist. Default: %(default)'
+                        )
+    parser.add_argument('--noOverflow',
+                        action='store_true', default=False,
+                        help='Bool for not allowing overflow site distributions. If true option config.Debug.extraJDL = [+CMS_ALLOW_OVERFLOW=False] is added to config. Default: %(default)s'
+                        )
+    parser.add_argument('--partial_dataset',
+                        action='store_true', default=False,
+                        help='Bool to include config setting config.Data.partialDataser = True. Default: %(default)s'
+                        )
     args = parser.parse_args()
 
     if args.summary:
@@ -675,8 +836,16 @@ def main():
             l = l.strip()
             if not l or l.startswith('#'):
                 continue
-            datasetname = [s for s in l.split() if input_datatier not in s][0]
-            dataset = [s for s in l.split() if input_datatier in s][0]
+            fields = l.split('#')[0].split()
+            if len(fields) > 1 and isFolderInput(fields[1]):
+                datasetname, dataset = fields[0], fields[1]
+            else:
+                found = [s for s in fields if input_datatier in s]
+                if not found:
+                    print('No %s input on this line, skipping: %s' % (input_datatier, l))
+                    continue
+                datasetname = [s for s in fields if input_datatier not in s][0]
+                dataset = found[0]
             cfg, cfgpath = createConfig(args, dataset, datasetname)
             if(cfg == None or cfgpath == None):
                 print("Config is none. Skipping dataset %s" % dataset)
